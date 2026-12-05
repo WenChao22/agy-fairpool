@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +18,19 @@ export function getDefaultBrainRoots(homeDir = os.homedir()) {
     { source: 'cli', brainDir: path.join(homeDir, '.gemini', 'antigravity-cli', 'brain') },
     { source: 'ide', brainDir: path.join(homeDir, '.gemini', 'antigravity', 'brain') },
   ];
+}
+
+function computeFileHeadSig(filePath, fileSize) {
+  const len = Math.min(256, fileSize);
+  if (len <= 0) return '';
+  const buf = Buffer.alloc(len);
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    fs.readSync(fd, buf, 0, len, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+  return crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16);
 }
 
 function readNewCompleteLines(filePath, startOffset) {
@@ -99,18 +113,21 @@ export function scanTranscripts({
 
       // Skip untouched files older than sinceMs when never scanned before.
       const prevEntry = nextCursor[transcriptPath];
+      const headSig = computeFileHeadSig(transcriptPath, stat.size);
       if (!prevEntry && sinceMs > 0 && stat.mtimeMs < sinceMs) {
-        nextCursor[transcriptPath] = { byteOffset: stat.size, mtimeMs: stat.mtimeMs };
+        nextCursor[transcriptPath] = { byteOffset: stat.size, mtimeMs: stat.mtimeMs, headSig };
         continue;
       }
-      if (prevEntry && prevEntry.byteOffset === stat.size) {
+      // P2 #18 fix: detect equal-length or replaced file via headSig mismatch and rescan from byte 0.
+      const wasReplaced = Boolean(prevEntry && prevEntry.headSig && prevEntry.headSig !== headSig);
+      if (prevEntry && !wasReplaced && prevEntry.byteOffset === stat.size) {
         continue;
       }
 
       scannedFiles += 1;
       const { lines, nextOffset } = readNewCompleteLines(
         transcriptPath,
-        prevEntry ? prevEntry.byteOffset : 0
+        prevEntry && !wasReplaced ? prevEntry.byteOffset : 0
       );
 
       const convHash = hashConversation(convId, salt);
@@ -170,6 +187,7 @@ export function scanTranscripts({
       nextCursor[transcriptPath] = {
         byteOffset: nextOffset,
         mtimeMs: stat.mtimeMs,
+        headSig,
       };
     }
   }

@@ -690,10 +690,11 @@ export function reconcileLedger({ config, usageEvents, witnessSnapshots, validat
         }
       }
 
-      // Attribute each positive drop episode strictly conserving ΔQ_k.
+      // Pre-scan drop windows so we can compute a robust group reference burn rate
+      // AND signed cross-window lag carry-over before attributing episodes.
+      // This prevents an honest sole/concurrent reporter from paying for a hidden pipe (Theorem 3 defense).
       const consumedEventIdx = new Set();
-      let unattributedMicro = 0;
-      const episodes = [];
+      const rawDropWindows = [];
       let totalEpisodeDropMicro = 0;
 
       for (let k = 1; k < checkpoints.length; k++) {
@@ -729,9 +730,64 @@ export function reconcileLedger({ config, usageEvents, witnessSnapshots, validat
         const activeMembers = Object.keys(weightsByMember)
           .filter((m) => weightsByMember[m] > 0)
           .sort();
+        const totalWeight = activeMembers.reduce((acc, m) => acc + weightsByMember[m], 0);
+
+        rawDropWindows.push({
+          prev,
+          curr,
+          deltaMicro,
+          offlineMembers,
+          longGap,
+          weightsByMember,
+          activeMembers,
+          totalWeight,
+          fullCoverage: offlineMembers.length === 0 && !longGap,
+        });
+      }
+
+      // Compute cycle reference burn rate (quota fraction per weighted USD unit) from full-coverage solo episodes.
+      // Using median of per-member medians resists both one-off hidden-pipe spikes and a single cheater.
+      const prelimSoloRatesByMember = new Map();
+      const allPrelimSoloRates = [];
+      for (const win of rawDropWindows) {
+        if (win.activeMembers.length === 1 && win.fullCoverage && win.totalWeight > 0) {
+          const mId = win.activeMembers[0];
+          const r = fromMicro(win.deltaMicro) / win.totalWeight;
+          if (!prelimSoloRatesByMember.has(mId)) prelimSoloRatesByMember.set(mId, []);
+          prelimSoloRatesByMember.get(mId).push(r);
+          allPrelimSoloRates.push(r);
+        }
+      }
+      const perMemberMedians = [...prelimSoloRatesByMember.values()]
+        .filter((arr) => arr.length >= 1)
+        .map((arr) => median(arr));
+      const groupRefBurnRate =
+        perMemberMedians.length >= 2 && allPrelimSoloRates.length >= 3
+          ? median(perMemberMedians)
+          : (allPrelimSoloRates.length >= 3 ? median(allPrelimSoloRates) : null);
+
+      const excessStripMultiplier = Number(recCfg.excess_strip_multiplier ?? 2.0);
+      const minExcessStripMicro = toMicro(recCfg.min_excess_strip_drop ?? 0.005);
+
+      let unattributedMicro = 0;
+      const episodes = [];
+      let prevLagCreditFraction = 0; // Signed cross-window carry-over from delayed API billing
+
+      for (const win of rawDropWindows) {
+        const {
+          prev,
+          curr,
+          deltaMicro,
+          offlineMembers,
+          weightsByMember,
+          activeMembers,
+          totalWeight,
+          fullCoverage,
+        } = win;
 
         if (activeMembers.length === 0) {
           unattributedMicro += deltaMicro;
+          prevLagCreditFraction = 0;
           episodes.push({
             index: episodes.length + 1,
             start_ts: prev.ts,
@@ -757,14 +813,88 @@ export function reconcileLedger({ config, usageEvents, witnessSnapshots, validat
             offline_members: offlineMembers,
             message: `${prev.ts.slice(11, 16)}–${curr.ts.slice(11, 16)} 共享池下降 ${(fromMicro(deltaMicro) * 100).toFixed(2)}%，但窗口内无人上报用量（离线成员: ${offlineMembers.length ? offlineMembers.join(', ') : '无/全部在线'}）`,
           });
+          continue;
+        }
+
+        // Check for hidden-pipe excess drop using signed cross-window lag credit.
+        const actualDropFrac = fromMicro(deltaMicro);
+        const expectedDropFrac = groupRefBurnRate ? groupRefBurnRate * totalWeight : null;
+        const lagAdjustedExpectedFrac = expectedDropFrac !== null ? expectedDropFrac + prevLagCreditFraction : null;
+
+        // Track raw full-coverage solo rate for personal calibration BEFORE stripping,
+        // EXCEPT when a single spike is stripped on an otherwise normal member (protects honest reporter!).
+        const isExcessAnomaly =
+          expectedDropFrac !== null &&
+          lagAdjustedExpectedFrac !== null &&
+          actualDropFrac > lagAdjustedExpectedFrac * excessStripMultiplier &&
+          deltaMicro - toMicro(lagAdjustedExpectedFrac) >= minExcessStripMicro;
+
+        if (expectedDropFrac !== null) {
+          const signedRes = actualDropFrac - expectedDropFrac;
+          prevLagCreditFraction = signedRes < 0 ? Math.min(0.1, -signedRes) : 0;
+        } else {
+          prevLagCreditFraction = 0;
+        }
+
+        if (isExcessAnomaly) {
+          const explainedMicro = Math.min(deltaMicro, Math.max(0, toMicro(lagAdjustedExpectedFrac)));
+          const strippedExcessMicro = deltaMicro - explainedMicro;
+          unattributedMicro += strippedExcessMicro;
+
+          const sharesMicro = explainedMicro > 0 ? distributeMicroProportionally(explainedMicro, weightsByMember) : {};
+          const sharesFrac = {};
+          const roundedWeights = {};
+          for (const mId of activeMembers) {
+            const sm = sharesMicro[mId] || 0;
+            memberStats[mId].attributed_micro += sm;
+            if (activeMembers.length === 1) {
+              memberStats[mId].solo_attributed_micro += sm;
+              memberStats[mId].solo_episodes += 1;
+              // Record raw rate only if this member's median itself is consistently elevated (catches chronic under-reporter),
+              // while protecting an honest member whose other solo windows are ~1.0x from a one-off hidden pipe spike.
+              const memberPrelimMed = median(prelimSoloRatesByMember.get(mId) || []);
+              if (fullCoverage && memberPrelimMed !== null && groupRefBurnRate && memberPrelimMed >= groupRefBurnRate * (recCfg.underreport_ratio_warn ?? 1.8)) {
+                memberStats[mId].solo_rates.push(actualDropFrac / totalWeight);
+              }
+            } else {
+              memberStats[mId].shared_attributed_micro += sm;
+              memberStats[mId].shared_episodes += 1;
+            }
+            sharesFrac[mId] = fromMicro(sm);
+            roundedWeights[mId] = Number(weightsByMember[mId].toFixed(4));
+          }
+
+          episodes.push({
+            index: episodes.length + 1,
+            start_ts: prev.ts,
+            end_ts: curr.ts,
+            start_remaining: prev.remainingFraction,
+            end_remaining: curr.remainingFraction,
+            delta_fraction: fromMicro(deltaMicro),
+            mode: 'excess_stripped',
+            coverage: fullCoverage ? 'full' : 'partial',
+            witness_count: curr.witnesses.length,
+            shares: sharesFrac,
+            weights: roundedWeights,
+            unattributed_fraction: fromMicro(strippedExcessMicro),
+            offline_members: offlineMembers,
+          });
+          globalAlerts.push({
+            type: 'EXCESS_UNEXPLAINED_DROP',
+            severity: 'alert',
+            pool,
+            window: windowType,
+            cycle_index: cycleIndex,
+            ts: curr.ts,
+            delta_fraction: fromMicro(deltaMicro),
+            explained_fraction: fromMicro(explainedMicro),
+            unattributed_fraction: fromMicro(strippedExcessMicro),
+            reporters: activeMembers,
+            message: `${prev.ts.slice(11, 16)}–${curr.ts.slice(11, 16)} 共享池下降 ${(actualDropFrac * 100).toFixed(2)}%，但已上报用量（${activeMembers.join(', ')}）按组基线仅能解释 ${(fromMicro(explainedMicro) * 100).toFixed(2)}%；已将超额 ${(fromMicro(strippedExcessMicro) * 100).toFixed(2)}% 剥离进组级未认领黑洞，避免上报者替暗管买单`,
+          });
         } else if (activeMembers.length === 1) {
           const mId = activeMembers[0];
           const w = weightsByMember[mId];
-          const fullCoverage = offlineMembers.length === 0 && !longGap;
-
-          // P1 #5 fix: When coverage is incomplete (other members offline or long gap),
-          // still track sole-reporter attribution transparently, but mark partial coverage
-          // and EXCLUDE from personal calibration so an offline cheater cannot frame the online reporter!
           memberStats[mId].attributed_micro += deltaMicro;
           memberStats[mId].solo_attributed_micro += deltaMicro;
           memberStats[mId].solo_episodes += 1;
@@ -810,7 +940,7 @@ export function reconcileLedger({ config, usageEvents, witnessSnapshots, validat
             end_remaining: curr.remainingFraction,
             delta_fraction: fromMicro(deltaMicro),
             mode: 'shared',
-            coverage: offlineMembers.length === 0 && !longGap ? 'full' : 'partial',
+            coverage: fullCoverage ? 'full' : 'partial',
             witness_count: curr.witnesses.length,
             shares: sharesFrac,
             weights: roundedWeights,

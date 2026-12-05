@@ -383,7 +383,7 @@
         const x1 = xOf(ep.start_ts);
         const x2 = Math.max(x1 + 3, xOf(ep.end_ts));
         let fill = 'rgba(37, 99, 235, 0.12)';
-        if (ep.mode === 'unattributed') fill = 'rgba(220, 38, 38, 0.18)';
+        if (ep.mode === 'unattributed' || ep.mode === 'excess_stripped') fill = 'rgba(220, 38, 38, 0.18)';
         else if (ep.mode === 'solo_verified' || ep.mode === 'solo_partial_coverage' || ep.mode === 'solo') {
           const mId = Object.keys(ep.shares || {})[0];
           fill = (colorMap[mId] || '#2563eb') + '22';
@@ -520,9 +520,11 @@
         const detail = ep.mode === 'unattributed'
           ? `<span style="color:#b91c1c;font-weight:600">未认领黑洞</span>（离线: ${offlineList}）`
           : Object.entries(ep.shares || {}).map(([m, v]) => `${esc(m)}: ${esc(pct(v))}`).join(' · ')
+            + (ep.mode === 'excess_stripped' ? ` · <span style="color:#b91c1c;font-weight:600">剥离黑洞 ${esc(pct(ep.unattributed_fraction))}</span>` : '')
             + (ep.mode === 'solo_partial_coverage' ? ` <span style="color:#b45309;font-size:12px">（他人离线: ${offlineList}，已排除个人校准）</span>` : '');
         let modePill = '<span class="pill warn">并发守恒分摊</span>';
         if (ep.mode === 'unattributed') modePill = '<span class="pill alert">黑洞</span>';
+        else if (ep.mode === 'excess_stripped') modePill = '<span class="pill alert">超额剥离(防背锅)</span>';
         else if (ep.mode === 'solo_verified') modePill = '<span class="pill ok">单人上报(全员在线)</span>';
         else if (ep.mode === 'solo_partial_coverage') modePill = '<span class="pill warn">单人上报(他人离线)</span>';
         return `<tr>

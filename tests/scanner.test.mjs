@@ -99,6 +99,31 @@ test('scanTranscripts reads CLI and IDE transcripts incrementally and strips all
     assert.equal(third.events.length, 1);
     assert.equal(third.events[0].step, 3);
     assert.equal(third.events[0].pool, 'argon');
+
+    // P2 #18 regression: equal-length file replacement must be detected via headSig and rescanned.
+    const origSize = fs.statSync(ideLog).size;
+    const replacementObj = {
+      step_index: 9,
+      type: 'PLANNER_RESPONSE',
+      created_at: '2026-12-05T07:09:00Z',
+      model: 'claude-opus-5-5-high',
+      input_tokens: 40000,
+      cache_read_tokens: 0,
+      output_tokens: 500,
+      content: 'ROTATED_SECRET',
+    };
+    let rotatedLine = JSON.stringify(replacementObj) + '\n';
+    if (Buffer.byteLength(rotatedLine, 'utf8') < origSize) {
+      const pad = 'x'.repeat(origSize - Buffer.byteLength(rotatedLine, 'utf8'));
+      replacementObj.content += pad;
+      rotatedLine = JSON.stringify(replacementObj) + '\n';
+    }
+    fs.writeFileSync(ideLog, rotatedLine, 'utf8');
+    assert.equal(fs.statSync(ideLog).size, origSize);
+
+    const fourth = scanTranscripts({ memberId: 'alice', roots, cursor: third.nextCursor, salt: 'local-salt' });
+    assert.equal(fourth.events.length, 1);
+    assert.equal(fourth.events[0].step, 9);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

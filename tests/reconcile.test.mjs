@@ -189,3 +189,70 @@ test('P1 #5/#6 regression: 2-member 3x over-report framing cannot trigger red bl
   assert.equal(partialEp.mode, 'solo_partial_coverage');
   assert.equal(alice.solo_partial_coverage_episodes, 1);
 });
+
+test('Theorem 3 defense: strips hidden-pipe excess so honest sole reporter neither overpays nor gets framed, while signed cross-window lag does not false-alarm', () => {
+  const config = defaultLedgerConfig('Theorem 3 Guard', ['alice', 'bob', 'charlie']);
+  const reset = '2026-12-12T00:00:00Z';
+
+  // Helper to stamp 3-member agreed witnesses at a given minute
+  const mkWitness = (ts, rf) =>
+    ['alice', 'bob', 'charlie'].map((m) => ({
+      v: SCHEMA_VERSION,
+      ts,
+      member: m,
+      pool: 'google',
+      window: 'weekly',
+      remaining_fraction: rf,
+      reset_time: reset,
+    }));
+
+  // True rate: 100k neon input = $0.30 -> 0.0100 (1.00%) drop.
+  const witnessSnapshots = [
+    ...mkWitness('2026-12-05T01:00:00Z', 1.0000),
+    ...mkWitness('2026-12-05T01:05:00Z', 0.9900), // Ep1: Alice honest solo (1.00%)
+    ...mkWitness('2026-12-05T01:10:00Z', 0.9800), // Ep2: Bob honest solo (1.00%)
+    ...mkWitness('2026-12-05T01:15:00Z', 0.9700), // Ep3: Alice honest solo #2 (1.00%)
+    ...mkWitness('2026-12-05T01:20:00Z', 0.9600), // Ep4: Charlie honest solo (1.00%)
+    // Ep5 (01:20-01:25): Delayed API billing! Bob reports 2.00% work, only 0.40% shows up yet (-1.60% lag credit)
+    ...mkWitness('2026-12-05T01:25:00Z', 0.9560),
+    // Ep6 (01:25-01:30): Delayed drop arrives! Bob reports 0.50% work, pool drops 2.10% (0.50% + 1.60% carry-over) -> MUST NOT strip!
+    ...mkWitness('2026-12-05T01:30:00Z', 0.9350),
+    // Ep7 (01:30-01:35): HIDDEN PIPE! Alice honestly reports 0.40%, Bob/Charlie keep heartbeats online & stealth-burn 1.60% (total 2.00%)
+    ...mkWitness('2026-12-05T01:35:00Z', 0.9150),
+  ];
+
+  const usageEvents = [
+    { v: SCHEMA_VERSION, ts: '2026-12-05T01:02:00Z', member: 'alice', source: 'cli', conv_hash: 'aaaa11112222', step: 1, pool: 'google', model: 'gemini-4-neon-high', input_tokens: 100000, cache_read_tokens: 0, output_tokens: 0 },
+    { v: SCHEMA_VERSION, ts: '2026-12-05T01:07:00Z', member: 'bob', source: 'cli', conv_hash: 'bbbb11112222', step: 1, pool: 'google', model: 'gemini-4-neon-high', input_tokens: 100000, cache_read_tokens: 0, output_tokens: 0 },
+    { v: SCHEMA_VERSION, ts: '2026-12-05T01:12:00Z', member: 'alice', source: 'cli', conv_hash: 'aaaa11112222', step: 2, pool: 'google', model: 'gemini-4-neon-high', input_tokens: 100000, cache_read_tokens: 0, output_tokens: 0 },
+    { v: SCHEMA_VERSION, ts: '2026-12-05T01:17:00Z', member: 'charlie', source: 'cli', conv_hash: 'cccc11112222', step: 1, pool: 'google', model: 'gemini-4-neon-high', input_tokens: 100000, cache_read_tokens: 0, output_tokens: 0 },
+    // Ep5 + Ep6: Bob's delayed billing pair
+    { v: SCHEMA_VERSION, ts: '2026-12-05T01:22:00Z', member: 'bob', source: 'cli', conv_hash: 'bbbb11112222', step: 2, pool: 'google', model: 'gemini-4-neon-high', input_tokens: 200000, cache_read_tokens: 0, output_tokens: 0 },
+    { v: SCHEMA_VERSION, ts: '2026-12-05T01:27:00Z', member: 'bob', source: 'cli', conv_hash: 'bbbb11112222', step: 3, pool: 'google', model: 'gemini-4-neon-high', input_tokens: 50000, cache_read_tokens: 0, output_tokens: 0 },
+    // Ep7: Honest Alice reports 40k (0.40% expected) while someone else runs a 1.60% hidden pipe
+    { v: SCHEMA_VERSION, ts: '2026-12-05T01:32:00Z', member: 'alice', source: 'cli', conv_hash: 'aaaa11112222', step: 3, pool: 'google', model: 'gemini-4-neon-high', input_tokens: 40000, cache_read_tokens: 0, output_tokens: 0 },
+  ];
+
+  const report = reconcileLedger({ config, usageEvents, witnessSnapshots });
+  const c = report.pools['google:weekly'].latest_cycle;
+
+  assert.equal(c.conservation_ok, true);
+  assert.equal(c.given_pool_drop, 0.085);
+
+  // Ep6 (delayed billing) must NOT be stripped or trigger EXCESS_UNEXPLAINED_DROP!
+  const ep6 = c.episodes[5];
+  assert.equal(ep6.mode, 'solo_verified', 'Delayed billing carry-over must not be false-stripped');
+
+  // Ep7 (hidden pipe during honest Alice's 0.40% turn) MUST strip 1.60% excess into unattributed_drop!
+  const ep7 = c.episodes[6];
+  assert.equal(ep7.mode, 'excess_stripped');
+  assert.equal(ep7.shares.alice, 0.004, 'Honest Alice must only pay her explained 0.40%, not 2.00%');
+  assert.equal(ep7.unattributed_fraction, 0.016, '1.60% hidden pipe must be isolated to group unattributed drop');
+  assert.equal(c.unattributed_drop, 0.016);
+
+  const alice = c.members.find((m) => m.id === 'alice');
+  assert.equal(alice.attributed_fraction, 0.024);
+  assert.equal(alice.trust_status, 'ok', 'Honest Alice must NOT be framed with an alert');
+  assert.equal(report.alerts.some((a) => a.type === 'UNDERREPORT_SUSPECT'), false, 'Must not falsely accuse any individual');
+  assert.ok(report.alerts.some((a) => a.type === 'EXCESS_UNEXPLAINED_DROP'));
+});

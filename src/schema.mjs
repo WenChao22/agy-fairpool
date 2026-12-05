@@ -219,6 +219,8 @@ export function defaultLedgerConfig(groupName = 'Gemini One Family Pool', member
       underreport_ratio_warn: 1.8,
       underreport_ratio_alert: 2.5,
       min_solo_samples_for_calibration: 2,
+      excess_strip_multiplier: 2.0,
+      min_excess_strip_drop: 0.005,
     },
     weights: structuredClone(DEFAULT_WEIGHT_CONFIG),
   };
