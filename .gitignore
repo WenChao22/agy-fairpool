@@ -4,8 +4,10 @@
 *token*
 *secret*
 
-# Generated demo output
+# Generated demo output & Remotion build artifacts
 demo-ledger/
+promo-video/node_modules/
+promo-video/out/
 
 # OS & editor junk
 .DS_Store
