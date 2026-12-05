@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AGY FairPool · 共享配额守恒审计看板</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --paper: #ffffff;
+      --ink: #111827;
+      --muted: #6b7280;
+      --line: #e5e7eb;
+      --line-strong: #d1d5db;
+      --ok: #0f766e;
+      --ok-bg: #ecfdf5;
+      --warn: #b45309;
+      --warn-bg: #fffbeb;
+      --alert: #b91c1c;
+      --alert-bg: #fef2f2;
+      --accent: #1d4ed8;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 28px 20px 64px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      padding-bottom: 18px;
+      border-bottom: 2px solid var(--ink);
+      margin-bottom: 22px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 22px;
+      letter-spacing: -0.02em;
+      font-weight: 700;
+    }
+    .brand p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .controls {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    select, .btn {
+      font-family: var(--sans);
+      font-size: 13px;
+      padding: 7px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--line-strong);
+      background: var(--paper);
+      color: var(--ink);
+      cursor: pointer;
+    }
+    .btn:hover { background: #f3f4f6; }
+    input[type="file"] { display: none; }
+
+    .conservation {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 14px 18px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--ok-bg);
+      color: var(--ok);
+      margin-bottom: 20px;
+      font-size: 14px;
+    }
+    .conservation.fail {
+      background: var(--alert-bg);
+      color: var(--alert);
+    }
+    .conservation .formula {
+      font-family: var(--mono);
+      font-weight: 600;
+      font-size: 13.5px;
+    }
+    .pill {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .pill.ok { background: var(--ok-bg); color: var(--ok); border: 1px solid #a7f3d0; }
+    .pill.warn { background: var(--warn-bg); color: var(--warn); border: 1px solid #fde68a; }
+    .pill.alert { background: var(--alert-bg); color: var(--alert); border: 1px solid #fecaca; }
+    .pill.muted { background: #f3f4f6; color: #4b5563; border: 1px solid #d1d5db; }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .card {
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 16px 18px;
+    }
+    .kpi-label {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .kpi-value {
+      font-family: var(--mono);
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .kpi-sub {
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--muted);
+      font-family: var(--mono);
+    }
+
+    .section {
+      margin-bottom: 22px;
+    }
+    .section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 12px;
+    }
+    .section-head h2 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+    }
+    .section-head span {
+      font-size: 12px;
+      color: var(--muted);
+      font-family: var(--mono);
+    }
+
+    .stacked-bar {
+      display: flex;
+      height: 28px;
+      border-radius: 6px;
+      overflow: hidden;
+      background: #e5e7eb;
+      margin-bottom: 12px;
+    }
+    .stacked-seg {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      transition: width 0.2s ease;
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-size: 12.5px;
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      display: inline-block;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 10px;
+      border-bottom: 1px solid var(--line);
+      vertical-align: top;
+    }
+    th {
+      font-size: 11.5px;
+      color: var(--muted);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      background: #fafafa;
+    }
+    td.num, th.num {
+      text-align: right;
+      font-family: var(--mono);
+    }
+    .bar-track {
+      position: relative;
+      height: 8px;
+      background: #e5e7eb;
+      border-radius: 99px;
+      min-width: 90px;
+      margin-top: 5px;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 99px;
+    }
+    .fair-marker {
+      position: absolute;
+      top: -3px;
+      width: 2px;
+      height: 14px;
+      background: var(--ink);
+    }
+
+    .alerts-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .alert-row {
+      padding: 12px 14px;
+      border-radius: 6px;
+      border-left: 4px solid var(--alert);
+      background: var(--alert-bg);
+      font-size: 13px;
+    }
+    .alert-row.warn {
+      border-left-color: var(--warn);
+      background: var(--warn-bg);
+    }
+    .alert-row .alert-title {
+      font-family: var(--mono);
+      font-weight: 700;
+      font-size: 12px;
+      margin-bottom: 3px;
+    }
+
+    .chart-box {
+      width: 100%;
+      overflow-x: auto;
+    }
+    .empty {
+      padding: 36px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    footer {
+      margin-top: 28px;
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    code {
+      font-family: var(--mono);
+      font-size: 12px;
+      background: #f3f4f6;
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <h1 id="groupTitle">AGY FairPool · 共享配额守恒审计看板</h1>
+        <p id="metaSubtitle">加载账本数据中...</p>
+      </div>
+      <div class="controls">
+        <select id="poolSelect" aria-label="选择模型池"></select>
+        <label class="btn">
+          导入 latest.json
+          <input type="file" id="fileInput" accept=".json,application/json" />
+        </label>
+        <button class="btn" id="reloadBtn" type="button">刷新</button>
+      </div>
+    </header>
+
+    <div id="app"><div class="card empty">正在读取 <code>latest.json</code>… 你也可以直接点击右上角导入本地复算的 JSON 报告。</div></div>
+
+    <footer>
+      <span>算法完全开源可本地复算：<code>node ./bin/agy-fairpool.mjs reconcile --ledger &lt;dir&gt;</code></span>
+      <span id="fingerprintNote"></span>
+    </footer>
+  </div>
+
+  <script>
+    const PALETTE = ['#2563eb', '#0d9488', '#d97706', '#7c3aed', '#db2777', '#059669'];
+    const BLACKHOLE_COLOR = '#dc2626';
+
+    let currentReport = null;
+    let currentPoolKey = null;
+
+    const pct = (v) => `${(Number(v || 0) * 100).toFixed(2)}%`;
+    const fmtTokens = (n) => {
+      n = Number(n || 0);
+      if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+      if (n >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
+      return String(n);
+    };
+    const shortTime = (iso) => (iso ? iso.replace('T', ' ').slice(5, 16) + 'Z' : '-');
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const safeNum = (v, fallback = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+
+    function validateReportShape(data) {
+      return Boolean(
+        data &&
+        typeof data === 'object' &&
+        !Array.isArray(data) &&
+        data.pools &&
+        typeof data.pools === 'object' &&
+        !Array.isArray(data.pools) &&
+        data.stats &&
+        typeof data.stats === 'object'
+      );
+    }
+
+    function buildTimelineSvg(cycle, colorMap) {
+      const cps = Array.isArray(cycle.checkpoints) ? cycle.checkpoints : [];
+      if (cps.length < 2) {
+        return '<div class="empty">检查点不足 2 个，暂无法绘制曲线。</div>';
+      }
+      const W = 980, H = 220, padL = 52, padR = 24, padT = 18, padB = 34;
+      const t0 = Date.parse(cps[0].ts);
+      const t1 = Date.parse(cps[cps.length - 1].ts);
+      if (!Number.isFinite(t0) || !Number.isFinite(t1)) {
+        return '<div class="empty">检查点时间格式无效。</div>';
+      }
+      const span = Math.max(1, t1 - t0);
+
+      const xOf = (iso) => {
+        const t = Date.parse(iso);
+        return padL + (((Number.isFinite(t) ? t : t0) - t0) / span) * (W - padL - padR);
+      };
+      const yOf = (frac) => padT + (1 - Math.max(0, Math.min(1, safeNum(frac, 0)))) * (H - padT - padB);
+
+      let grid = '';
+      for (const frac of [1, 0.75, 0.5, 0.25, 0]) {
+        const y = yOf(frac);
+        grid += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#e5e7eb" stroke-dasharray="3 3"/>`;
+        grid += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="#6b7280" font-family="monospace">${Math.round(frac * 100)}%</text>`;
+      }
+
+      let episodeRects = '';
+      for (const ep of cycle.episodes || []) {
+        const x1 = xOf(ep.start_ts);
+        const x2 = Math.max(x1 + 3, xOf(ep.end_ts));
+        let fill = 'rgba(37, 99, 235, 0.12)';
+        if (ep.mode === 'unattributed') fill = 'rgba(220, 38, 38, 0.18)';
+        else if (ep.mode === 'solo_verified' || ep.mode === 'solo_partial_coverage' || ep.mode === 'solo') {
+          const mId = Object.keys(ep.shares || {})[0];
+          fill = (colorMap[mId] || '#2563eb') + '22';
+        }
+        const tip = `#${esc(ep.index)} (${esc(ep.mode)}) Δ=${esc(pct(ep.delta_fraction))}`;
+        episodeRects += `<rect x="${x1.toFixed(1)}" y="${padT}" width="${(x2 - x1).toFixed(1)}" height="${H - padT - padB}" fill="${fill}"><title>${tip}</title></rect>`;
+      }
+
+      const pts = cps.map((cp) => `${xOf(cp.ts).toFixed(1)},${yOf(cp.remaining_fraction).toFixed(1)}`).join(' ');
+      let dots = '';
+      for (const cp of cps) {
+        const witnessesSafe = Array.isArray(cp.witnesses) ? cp.witnesses.map(esc).join(', ') : '';
+        dots += `<circle cx="${xOf(cp.ts).toFixed(1)}" cy="${yOf(cp.remaining_fraction).toFixed(1)}" r="3.5" fill="#111827"><title>${esc(shortTime(cp.ts))} | 剩余 ${esc(pct(cp.remaining_fraction))} | 见证人: ${witnessesSafe}</title></circle>`;
+      }
+
+      const xLabels = [cps[0], cps[Math.floor(cps.length / 2)], cps[cps.length - 1]]
+        .map((cp) => `<text x="${xOf(cp.ts).toFixed(1)}" y="${H - 10}" text-anchor="middle" font-size="11" fill="#6b7280" font-family="monospace">${esc(shortTime(cp.ts))}</text>`)
+        .join('');
+
+      return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="共享池剩余配额曲线">
+        ${grid}
+        ${episodeRects}
+        <polyline fill="none" stroke="#111827" stroke-width="2.2" points="${pts}" />
+        ${dots}
+        ${xLabels}
+      </svg>`;
+    }
+
+    function render() {
+      const app = document.getElementById('app');
+      if (!currentReport) return;
+
+      document.getElementById('groupTitle').textContent = currentReport.group_name || 'AGY FairPool';
+      document.getElementById('metaSubtitle').textContent =
+        `生成于 ${shortTime(currentReport.generated_at)} · 上报事件 ${currentReport.stats.total_usage_events} 条 · 见证快照 ${currentReport.stats.total_witness_snapshots} 条`;
+      document.getElementById('fingerprintNote').textContent =
+        currentReport.consensus_agent_hash ? `主流开源脚本指纹: ${currentReport.consensus_agent_hash}` : '';
+
+      const poolKeys = Object.keys(currentReport.pools || {});
+      const select = document.getElementById('poolSelect');
+      select.innerHTML = poolKeys.map((k) => `<option value="${esc(k)}" ${k === currentPoolKey ? 'selected' : ''}>${esc(k)}</option>`).join('');
+
+      if (!poolKeys.length) {
+        app.innerHTML = '<div class="card empty">当前账本尚无见证快照数据。请先运行 <code>collect</code> 或 <code>demo</code>。</div>';
+        return;
+      }
+      if (!currentPoolKey || !currentReport.pools[currentPoolKey]) {
+        currentPoolKey = poolKeys.find((k) => k.endsWith(':weekly')) || poolKeys[0];
+        select.value = currentPoolKey;
+      }
+
+      const poolObj = currentReport.pools[currentPoolKey];
+      const cycle = poolObj.latest_cycle;
+      if (!cycle) {
+        app.innerHTML = '<div class="card empty">该池尚无可用周期数据。</div>';
+        return;
+      }
+
+      const colorMap = {};
+      cycle.members.forEach((m, idx) => { colorMap[m.id] = PALETTE[idx % PALETTE.length]; });
+
+      // Stacked bar segments
+      const given = cycle.given_pool_drop || 0;
+      const segs = [];
+      for (const m of cycle.members) {
+        const w = given > 0 ? (m.attributed_fraction / given) * 100 : 0;
+        if (w > 0) {
+          segs.push(`<div class="stacked-seg" style="width:${w.toFixed(2)}%;background:${colorMap[m.id]}" title="${esc(m.display_name)}: ${pct(m.attributed_fraction)}">${w >= 9 ? esc(m.display_name) + ' ' + pct(m.attributed_fraction) : ''}</div>`);
+        }
+      }
+      if (cycle.unattributed_drop > 0 && given > 0) {
+        const w = (cycle.unattributed_drop / given) * 100;
+        segs.push(`<div class="stacked-seg" style="width:${w.toFixed(2)}%;background:${BLACKHOLE_COLOR}" title="未认领黑洞: ${pct(cycle.unattributed_drop)}">${w >= 9 ? '黑洞 ' + pct(cycle.unattributed_drop) : ''}</div>`);
+      }
+
+      const legendHtml = cycle.members.map((m) =>
+        `<span class="legend-item"><span class="dot" style="background:${colorMap[m.id]}"></span>${esc(m.display_name)}: <strong>${pct(m.attributed_fraction)}</strong></span>`
+      ).join('') + (cycle.unattributed_drop > 0
+        ? `<span class="legend-item"><span class="dot" style="background:${BLACKHOLE_COLOR}"></span>未认领黑洞: <strong>${pct(cycle.unattributed_drop)}</strong></span>`
+        : '');
+
+      const memberRows = cycle.members.map((m) => {
+        const sharePct = (safeNum(m.share_of_consumed) * 100).toFixed(1);
+        const fairPct = (safeNum(m.fair_target_share) * 100).toFixed(1);
+        const calText = typeof m.calibration_ratio === 'number' && Number.isFinite(m.calibration_ratio)
+          ? `${m.calibration_ratio.toFixed(2)}x`
+          : '样本不足';
+        let pillCls = 'ok';
+        let pillLabel = '正常';
+        if (m.trust_status === 'alert') { pillCls = 'alert'; pillLabel = '异常告警'; }
+        else if (m.trust_status === 'warn') { pillCls = 'warn'; pillLabel = '需核查'; }
+        else if (m.trust_status === 'insufficient_data') { pillCls = 'muted'; pillLabel = '样本不足'; }
+        const notes = Array.isArray(m.trust_notes) && m.trust_notes.length
+          ? `<div style="font-size:11.5px;color:#b91c1c;margin-top:3px">${m.trust_notes.map(esc).join('<br>')}</div>`
+          : '';
+        return `<tr>
+          <td>
+            <strong>${esc(m.display_name)}</strong> <span style="color:#6b7280;font-family:monospace;font-size:11.5px">(${esc(m.id)})</span>
+            ${notes}
+          </td>
+          <td class="num"><strong>${esc(pct(m.attributed_fraction))}</strong></td>
+          <td class="num">${esc(pct(m.solo_attributed_fraction))} / ${esc(pct(m.shared_attributed_fraction))}</td>
+          <td>
+            <div style="font-family:monospace;font-size:12px">${esc(sharePct)}% <span style="color:#6b7280">/ 公平线 ${esc(fairPct)}%</span></div>
+            <div class="bar-track">
+              <div class="bar-fill" style="width:${Math.min(100, Math.max(0, Number(sharePct)))}%;background:${colorMap[m.id]}"></div>
+              <div class="fair-marker" style="left:${Math.min(99, Math.max(0, Number(fairPct)))}%" title="公平基准线 ${esc(fairPct)}%"></div>
+            </div>
+          </td>
+          <td class="num">${esc(fmtTokens(m.reported_input_tokens))} / ${esc(fmtTokens(m.reported_output_tokens))}</td>
+          <td class="num">${esc(calText)}</td>
+          <td><span class="pill ${pillCls}">${pillLabel}</span></td>
+        </tr>`;
+      }).join('');
+
+      // P2 #17 fix: Filter alerts strictly to the currently displayed cycle_index.
+      const poolAlerts = (currentReport.alerts || []).filter((a) => {
+        const poolMatch = !a.pool || `${a.pool}:${a.window}` === currentPoolKey;
+        const cycleMatch = a.cycle_index == null || a.cycle_index === cycle.cycle_index;
+        return poolMatch && cycleMatch;
+      });
+      const alertsHtml = poolAlerts.length
+        ? `<div class="alerts-list">${poolAlerts.map((a) => `
+            <div class="alert-row ${a.severity === 'warn' ? 'warn' : ''}">
+              <div class="alert-title">[${esc(a.type)}] ${a.ts ? esc(shortTime(a.ts)) : ''}</div>
+              <div>${esc(a.message)}</div>
+            </div>`).join('')}</div>`
+        : '<div style="color:#0f766e;font-size:13px">当前周期未发现黑洞偷跑、见证冲突或少报异常。</div>';
+
+      const epRows = (cycle.episodes || []).map((ep) => {
+        const offlineList = Array.isArray(ep.offline_members) && ep.offline_members.length
+          ? ep.offline_members.map(esc).join(', ')
+          : '无';
+        const detail = ep.mode === 'unattributed'
+          ? `<span style="color:#b91c1c;font-weight:600">未认领黑洞</span>（离线: ${offlineList}）`
+          : Object.entries(ep.shares || {}).map(([m, v]) => `${esc(m)}: ${esc(pct(v))}`).join(' · ')
+            + (ep.mode === 'solo_partial_coverage' ? ` <span style="color:#b45309;font-size:12px">（他人离线: ${offlineList}，已排除个人校准）</span>` : '');
+        let modePill = '<span class="pill warn">并发守恒分摊</span>';
+        if (ep.mode === 'unattributed') modePill = '<span class="pill alert">黑洞</span>';
+        else if (ep.mode === 'solo_verified') modePill = '<span class="pill ok">单人上报(全员在线)</span>';
+        else if (ep.mode === 'solo_partial_coverage') modePill = '<span class="pill warn">单人上报(他人离线)</span>';
+        return `<tr>
+          <td class="num">#${esc(ep.index)}</td>
+          <td style="font-family:monospace;font-size:12px">${esc(shortTime(ep.start_ts))} → ${esc(shortTime(ep.end_ts))}</td>
+          <td class="num">${esc(pct(ep.start_remaining))} → ${esc(pct(ep.end_remaining))}</td>
+          <td class="num"><strong>-${esc(pct(ep.delta_fraction))}</strong></td>
+          <td class="num">${esc(ep.witness_count ?? '-')}</td>
+          <td>${modePill}</td>
+          <td>${detail}</td>
+        </tr>`;
+      }).join('');
+
+      const subEpsText = safeNum(cycle.sub_epsilon_residual) > 0
+        ? ` + 阈值残差(${esc(pct(cycle.sub_epsilon_residual))})`
+        : '';
+
+      app.innerHTML = `
+        <div class="conservation ${cycle.conservation_ok ? '' : 'fail'}">
+          <div>
+            <strong>${cycle.conservation_ok ? '守恒校验通过' : '守恒校验失败'}</strong>
+            · Google 给定总消耗为硬基准，一分不差
+          </div>
+          <div class="formula">
+            Σ 成员(${esc(pct(cycle.sum_members_attributed))}) + 未认领黑洞(${esc(pct(cycle.unattributed_drop))})${subEpsText} = Google 给定降幅(${esc(pct(cycle.given_pool_drop))})
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="card">
+            <div class="kpi-label">Google 给定总消耗（本周期）</div>
+            <div class="kpi-value">${esc(pct(cycle.given_pool_drop))}</div>
+            <div class="kpi-sub">余额 ${esc(pct(cycle.start_remaining))} → ${esc(pct(cycle.end_remaining))}</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">当前共享池剩余</div>
+            <div class="kpi-value">${esc(pct(cycle.end_remaining))}</div>
+            <div class="kpi-sub">重置时间 ${esc(shortTime(cycle.reset_time))}</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">未认领黑洞消耗</div>
+            <div class="kpi-value" style="color:${safeNum(cycle.unattributed_drop) > 0 ? '#b91c1c' : '#0f766e'}">${esc(pct(cycle.unattributed_drop))}</div>
+            <div class="kpi-sub">占总消耗 ${esc(pct(cycle.unattributed_ratio))}</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">多方见证 & 校准模式</div>
+            <div class="kpi-value">${esc(cycle.witness_count)} 人见证</div>
+            <div class="kpi-sub">${esc(cycle.calibration_mode)}${(cycle.quarantined_checkpoints || []).length ? ` · 已隔离 ${esc(cycle.quarantined_checkpoints.length)} 个争议点` : ''}</div>
+          </div>
+        </div>
+
+        <div class="card section">
+          <div class="section-head">
+            <h2>给定总消耗分配总览（100% 严格守恒）</h2>
+            <span>Cycle #${esc(cycle.cycle_index)}</span>
+          </div>
+          <div class="stacked-bar">${segs.join('')}</div>
+          <div class="legend">${legendHtml}</div>
+        </div>
+
+        <div class="card section">
+          <div class="section-head">
+            <h2>成员公平度与可信度体检</h2>
+            <span>仅 3 人以上群组中位数基准触发个人红牌 · 2 人组仅提示差异</span>
+          </div>
+          <div style="overflow-x:auto">
+            <table>
+              <thead>
+                <tr>
+                  <th>成员</th>
+                  <th class="num">归属配额</th>
+                  <th class="num">单人上报 / 并发分摊</th>
+                  <th>消耗占比 vs 公平线</th>
+                  <th class="num">上报 In / Out</th>
+                  <th class="num">校准系数</th>
+                  <th>状态</th>
+                </tr>
+              </thead>
+              <tbody>${memberRows}</tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card section">
+          <div class="section-head">
+            <h2>当前周期审计告警</h2>
+            <span>${esc(poolAlerts.length)} 条</span>
+          </div>
+          ${alertsHtml}
+        </div>
+
+        <div class="card section">
+          <div class="section-head">
+            <h2>Google 共享池余额曲线与掉额窗口</h2>
+            <span>底色高亮区 = 实际掉额时段（红色 = 黑洞）</span>
+          </div>
+          <div class="chart-box">${buildTimelineSvg(cycle, colorMap)}</div>
+        </div>
+
+        <div class="card section">
+          <div class="section-head">
+            <h2>逐笔掉额审计流水</h2>
+            <span>共 ${esc((cycle.episodes || []).length)} 笔</span>
+          </div>
+          <div style="overflow-x:auto">
+            <table>
+              <thead>
+                <tr>
+                  <th class="num">#</th>
+                  <th>结算窗口 (UTC)</th>
+                  <th class="num">共享池余额变化</th>
+                  <th class="num">给定降幅</th>
+                  <th class="num">见证数</th>
+                  <th>归属模式</th>
+                  <th>分摊明细</th>
+                </tr>
+              </thead>
+              <tbody>${epRows || '<tr><td colspan="7" class="empty">暂无掉额流水</td></tr>'}</tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    async function loadFromUrl() {
+      const candidates = ['/api/report.json', './latest.json', '../ledger/reports/latest.json'];
+      for (const url of candidates) {
+        try {
+          const res = await fetch(url, { cache: 'no-store' });
+          if (!res.ok) continue;
+          const data = await res.json();
+          if (validateReportShape(data)) {
+            currentReport = data;
+            render();
+            return;
+          }
+        } catch { /* try next */ }
+      }
+      document.getElementById('metaSubtitle').textContent = '未自动发现报表文件，请点击右上角导入 latest.json';
+    }
+
+    document.getElementById('poolSelect').addEventListener('change', (e) => {
+      currentPoolKey = e.target.value;
+      render();
+    });
+    document.getElementById('reloadBtn').addEventListener('click', loadFromUrl);
+    document.getElementById('fileInput').addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result));
+          if (!validateReportShape(parsed)) {
+            throw new Error('报告缺少必需字段 (pools / stats)');
+          }
+          currentReport = parsed;
+          currentPoolKey = null;
+          render();
+        } catch (err) {
+          alert('JSON 解析失败: ' + err.message);
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    loadFromUrl();
+  </script>
+</body>
+</html>

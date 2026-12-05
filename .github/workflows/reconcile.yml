@@ -1,0 +1,71 @@
+name: Reconcile & Publish FairPool Dashboard
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  verify-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history for range verification)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Determine trusted base commit and verify append-only ledger
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+            # On PRs, verify entire PR diff against protected main base.
+            # Pair with GitHub Branch Protection + CODEOWNERS to enforce member identity & maintainer review on rules/code.
+            node ./bin/agy-fairpool.mjs verify --ledger ./ledger --base "$BASE_SHA"
+          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            BASE_SHA="${{ github.event.before }}"
+            if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+              node ./bin/agy-fairpool.mjs verify --ledger ./ledger --base "$BASE_SHA"
+            else
+              echo "ERROR: Force-push or unreachable base commit ${BASE_SHA} detected!"
+              exit 1
+            fi
+          else
+            node ./bin/agy-fairpool.mjs verify --ledger ./ledger
+          fi
+
+      - name: Run deterministic conservation reconciliation (strict)
+        run: |
+          mkdir -p _site
+          node ./bin/agy-fairpool.mjs reconcile --ledger ./ledger --out ./_site/latest.json --strict
+          cp ./dashboard/index.html ./_site/index.html
+
+      - name: Upload GitHub Pages artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./_site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: verify-and-build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

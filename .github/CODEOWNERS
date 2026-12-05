@@ -1,0 +1,19 @@
+# Replace @group-owner and @member-* with real GitHub usernames in your private ledger repo.
+# Enable GitHub Branch Protection on `main` with:
+#   - Require a pull request before merging
+#   - Require review from Code Owners
+#   - Block force pushes & deletions
+
+# Governance, referee code, and shared configuration require group maintainer approval:
+*                         @group-owner
+/.github/                 @group-owner
+/src/                     @group-owner
+/bin/                     @group-owner
+/dashboard/               @group-owner
+/ledger/config.json       @group-owner
+
+# Per-member append-only namespaces (add one line per member):
+# /ledger/members/alice/    @alice-gh
+# /ledger/witnesses/alice/  @alice-gh
+# /ledger/members/bob/      @bob-gh
+# /ledger/witnesses/bob/    @bob-gh

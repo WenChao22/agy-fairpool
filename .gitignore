@@ -1,0 +1,13 @@
+# Local machine state & secrets (NEVER commit)
+.agy-fairpool/
+*.local.json
+*token*
+*secret*
+
+# Generated demo output
+demo-ledger/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.log

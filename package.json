@@ -1,0 +1,26 @@
+{
+  "name": "agy-fairpool",
+  "version": "0.1.0",
+  "description": "Open-source, serverless, conservation-verified Antigravity quota ledger for Google One family groups",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "agy-fairpool": "./bin/agy-fairpool.mjs"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "demo": "node ./bin/agy-fairpool.mjs demo",
+    "serve": "node ./bin/agy-fairpool.mjs serve"
+  },
+  "keywords": [
+    "antigravity",
+    "gemini",
+    "google-one",
+    "quota",
+    "fair-share",
+    "ledger"
+  ]
+}
